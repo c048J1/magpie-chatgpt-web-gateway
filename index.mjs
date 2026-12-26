@@ -52,11 +52,13 @@ export async function ChatGptWebGatewayPlugin({ magpie } = {}, pluginOptions = {
 
   return {
     auth: {
-      provider: {
-        id: PROVIDER_ID,
-        name: PROVIDER_NAME,
-        authed: Boolean(magpie?.auth?.key || true),
-      },
+      // magpie 的 auth.provider 必须是 provider id 字符串：host.js 的
+      // signsIn() 直接把它当 id（provides = [...new Set(auth.provider)]）。
+      // 这里给对象会让 provides 变成对象数组，Go 端按 []string 解析失败，
+      // 报 "cannot unmarshal object into Go struct field
+      // Loaded.plugins.provides of type string"，provider 清单加载中断，
+      // 所有模型请求 502。
+      provider: PROVIDER_ID,
       methods: [{
         id: "api",
         type: "api",
