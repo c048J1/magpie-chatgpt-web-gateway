@@ -3,19 +3,23 @@
   "version": "0.1.0",
   "description": "把 ChatGPT 网页版（chatgpt.com）的登录凭证反代为 OpenAI 兼容本地网关（127.0.0.1:14327），供 Magpie 喜鹊插件使用",
   "type": "module",
-  "main": "index.mjs",
-  "exports": {
-    ".": "./index.mjs",
-    "./server": "./server.mjs",
-    "./plugin": "./index.mjs"
-  },
+  "main": "./index.mjs",
   "magpie": {
-    "title": "ChatGPT 网页反代",
-    "provider": "chatgpt-web-gateway",
+    "name": "ChatGPT 网页反代",
+    "summary": {
+      "zh": "用 ChatGPT 网页版登录凭证 JSON 做本地 OpenAI 兼容反代（127.0.0.1:14327），凭证在插件页粘贴即可。",
+      "en": "Reverse-proxy ChatGPT web credentials into a local OpenAI-compatible endpoint (127.0.0.1:14327); paste credential JSON on the plugin page."
+    },
     "page": {
       "title": "ChatGPT 网页反代",
+      "titles": {
+        "zh": "ChatGPT 网页反代",
+        "en": "ChatGPT Web Gateway"
+      },
       "file": "page/index.html",
       "icon": "page/icon.svg"
-    }
+    },
+    "permissions": [],
+    "maxConcurrency": 4
   }
 }
