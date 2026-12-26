@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ChatGPT 网页反代</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="_magpie/bridge.js"></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="hd">
+    <div class="logo">G</div>
+    <div>
+      <h1>ChatGPT 网页反代</h1>
+      <p class="sub">用你的 ChatGPT 登录凭证，本地 OpenAI 兼容网关</p>
+    </div>
+  </header>
+
+  <section class="card" id="status-card">
+    <div class="row">
+      <span class="dot" id="dot"></span>
+      <strong id="status-title">正在检查本地网关…</strong>
+    </div>
+    <p class="muted" id="status-detail">&nbsp;</p>
+    <p class="muted small">本地地址：<code id="base-url">http://127.0.0.1:14327/v1</code></p>
+  </section>
+
+  <section class="card">
+    <h2>1. 添加 ChatGPT 登录凭证</h2>
+    <p class="muted small">粘贴 access_token（JWT）或整包登录 JSON（含 access_token / session 等字段）。凭证只保存在本机。</p>
+    <label class="lbl">备注（可留空）</label>
+    <input id="acc-label" type="text" placeholder="例如：主号">
+    <label class="lbl">凭证 JSON / access_token</label>
+    <textarea id="acc-value" rows="5" placeholder='{"access_token":"eyJ...","refresh_token":"...","expires":1234567890}'></textarea>
+    <div class="row gap">
+      <button id="add-acc" class="primary">添加账号</button>
+      <button id="test-acc" class="ghost">测试第一个账号</button>
+    </div>
+    <p class="muted small" id="add-tip"></p>
+  </section>
+
+  <section class="card">
+    <h2>已配置账号</h2>
+    <div id="accounts"></div>
+  </section>
+
+  <section class="card">
+    <h2>2. 网关设置</h2>
+    <div class="field-row">
+      <label class="lbl">上游代理（可选，http:// 或 socks5://）</label>
+      <input id="set-proxy" type="text" placeholder="留空则直连">
+    </div>
+    <div class="field-row">
+      <label class="lbl">访问密钥（可选，留给本地 /v1 调用）</label>
+      <input id="set-key" type="text" placeholder="留空则不校验">
+    </div>
+    <button id="save-set" class="primary">保存设置</button>
+    <p class="muted small" id="set-tip"></p>
+  </section>
+
+  <section class="card">
+    <h2>今日用量</h2>
+    <div class="stats">
+      <div><span class="num" id="s-calls">—</span><span class="lab">调用</span></div>
+      <div><span class="num" id="s-in">—</span><span class="lab">输入字符</span></div>
+      <div><span class="num" id="s-out">—</span><span class="lab">输出字符</span></div>
+      <div><span class="num" id="s-err">—</span><span class="lab">错误</span></div>
+    </div>
+    <p class="muted small">统计为本机网关进程内累计，重启后清空。</p>
+  </section>
+</body>
+</html>
