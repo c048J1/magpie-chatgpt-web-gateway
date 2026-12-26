@@ -1,15 +1,5 @@
 # ChatGPT 网页反代（Magpie 喜鹊插件）
 
-快速安装（在 Magpie 目录执行，一条命令）：
-
-```bash
-./magpie.exe plugin add https://github.com/c048J1/magpie-chatgpt-web-gateway
-```
-
-装完重启 Magpie，插件列表里会出现「ChatGPT 网页反代」，打开插件页粘贴 ChatGPT 登录 JSON 即可。
-
-手动安装见下文「安装到 Magpie」。
-
 > 插件包名 `magpie-chatgpt-web-gateway`，provider id `chatgpt-web-gateway`，本地网关 `http://127.0.0.1:14327/v1`。
 
 把 **ChatGPT 网页版（chatgpt.com）的登录凭证** 反代为本地 **OpenAI 兼容网关**：
