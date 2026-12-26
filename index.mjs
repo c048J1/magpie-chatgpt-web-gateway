@@ -6,7 +6,6 @@
 //     auth: { provider, methods, loader, usage },
 //     config: async (config) => {...},
 //     provider: { id, async models() {...} },
-//     panel, tools
 //   })
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -38,129 +37,100 @@ function ensureLocalService(port = DEFAULT_PORT) {
       .then((existing) => {
         if (existing) return existing
         return import(pathToFileURL(path.join(HERE, "server.mjs")).href)
-          .then((m) => m.startServer({ port, host: DEFAULT_HOST, silentOnBusy: true, retryOnBusy: true }))
+          .then(({ startServer }) => startServer({ port, silentOnBusy: true, retryOnBusy: false }))
       })
-      .then((svc) => {
-        localServiceRef = svc
-        return svc
-      })
-      .catch((err) => {
-        localServerPromise = null
-        console.error("[chatgpt-web-gateway] 本地网关启动失败:", err?.message || err)
-        return null
-      })
+      .then((svc) => { localServiceRef = svc; return svc })
+      .catch((e) => { localServerPromise = null; throw e })
   }
   return localServerPromise
 }
 
-function nudgeLocalService(port = DEFAULT_PORT) {
-  // 之前因端口被占只拿到了空壳，或服务已关闭时，允许重新拉起（30 秒节流）
-  const svc = localServiceRef
-  const closed = svc && svc.server && !svc.server.listening
-  const now = Date.now()
-  if (closed && now - (svc._lastRetry || 0) > 30000) {
-    svc._lastRetry = now
-    localServerPromise = null
-    localServiceRef = null
-    return ensureLocalService(port)
-  }
-  return ensureLocalService(port)
-}
-
-function currentBaseUrl(port = DEFAULT_PORT) {
-  return localServiceRef?.url || ("http://127.0.0.1:" + port + "/v1")
-}
-
-// Magpie 的模型列表条目格式：以模型 id 为键的对象映射，每项带完整元数据
-const RUNTIME_MODELS = Object.fromEntries(
-  Object.entries(MODELS).map(([id, m]) => {
-    const limit = m.limit || { context: 128000, output: 16384 }
-    const input = m.modalities?.input || ["text"]
-    const output = m.modalities?.output || ["text"]
-    return [
-      id,
-      {
-        id,
-        name: m.name || id,
-        reasoning: Boolean(m.reasoning),
-        attachment: input.includes("image"),
-        tool_call: Boolean(m.tool_call),
-        temperature: true,
-        limit,
-        modalities: { input, output },
-      },
-    ]
-  }),
-)
-
-export async function ChatGptWebGatewayPlugin({ client, magpie } = {}, pluginOptions = {}) {
-  const port = Number(pluginOptions?.port) || DEFAULT_PORT
-  // 插件加载即拉起本地网关（端口已被本插件占好时幂等返回）
-  nudgeLocalService(port)
+export async function ChatGptWebGatewayPlugin({ magpie } = {}, pluginOptions = {}) {
+  const port = Number(pluginOptions?.port ?? DEFAULT_PORT)
+  const host = DEFAULT_HOST
+  const currentBaseUrl = (p = port) => `http://${host}:${p}/v1`
 
   return {
-    // config 由 Magpie 用 { provider: {...} } 调用，把本插件的 provider 挂进配置
-    async config(config) {
-      nudgeLocalService(port)
-      config.provider ??= {}
-      const was = config.provider[PROVIDER_ID] ?? {}
-      config.provider[PROVIDER_ID] = {
-        name: PROVIDER_NAME,
-        npm: "@ai-sdk/openai-compatible",
-        api: currentBaseUrl(port),
-        ...was,
-        models: { ...RUNTIME_MODELS, ...(was.models ?? {}) },
-      }
-    },
-
     auth: {
-      provider: PROVIDER_ID,
-      methods: [
-        {
-          type: "api",
-          label: "ChatGPT 网页反代（密钥随意，可留空；账号凭证在插件页粘贴 JSON）",
-          placeholder: "local",
+      provider: {
+        id: PROVIDER_ID,
+        name: PROVIDER_NAME,
+        authed: Boolean(magpie?.auth?.key || true),
+      },
+      methods: [{
+        id: "api",
+        type: "api",
+        label: "ChatGPT 网页反代（凭证在插件页选择 JSON 文件导入；API Key 见插件页设置）",
+        keyLabel: "API Key",
+        keyPlaceholder: "留空即本机免密（仅 127.0.0.1 可访问）",
+        fields: [],
+        options: [],
+        test: async (_auth, _provider, { signal } = {}) => {
+          const svc = await ensureLocalService()
+          const r = await fetch(svc.url + "/models", { signal })
+          if (!r.ok) throw new Error("网关未就绪：" + (await r.text()).slice(0, 200))
+          const j = await r.json()
+          return { ok: true, models: (j.data || []).length }
         },
-      ],
-      async loader(getAuth) {
-        nudgeLocalService(port)
-        const auth = (await getAuth?.()) || {}
-        if (!localServiceRef || localServiceRef.startError) {
-          await ensureLocalService(port).catch(() => {})
-        }
+      }],
+      loader: async (getAuth) => {
+        const auth = typeof getAuth === "function" ? await getAuth() : getAuth
+        const svc = await ensureLocalService()
         return {
-          baseURL: currentBaseUrl(port),
-          async fetch(input, init) {
-            await ensureLocalService(port).catch(() => {})
-            const headers = new Headers(init?.headers || {})
-            if (auth?.key && auth.key !== "local") headers.set("authorization", "Bearer " + auth.key)
-            return fetch(input, { ...init, headers })
-          },
+          baseURL: currentBaseUrl(svc.port || port),
+          apiKey: String(auth?.key || auth?.apiKey || "local"),
+          fetch: (input, init) => fetch(input, init),
         }
       },
-      async usage() {
-        nudgeLocalService(port)
+      usage: async () => {
         try {
-          await ensureLocalService(port)
-          const r = await fetch(`http://127.0.0.1:${localServiceRef?.port || port}/admin/state`)
+          const svc = await ensureLocalService()
+          const r = await fetch(svc.url + "/admin/usage", { signal: AbortSignal.timeout(4000) })
           if (!r.ok) return null
-          const st = await r.json()
-          const accs = st?.accounts || []
-          const ok = accs.filter((a) => a?.valid).length
+          const j = await r.json()
+          if (!j?.summary) return null
           return {
-            summary: {
-              lines: [
-                "本地网关运行中 · " + (localServiceRef?.url || currentBaseUrl(port)),
-                accs.length ? `凭证账号 ${ok}/${accs.length} 可用` : "尚未添加 ChatGPT 凭证（在插件页粘贴 JSON）",
-              ],
-            },
+            ok: true,
+            summary: j.summary,
+            accounts: j.accounts,
+            stats: j.stats,
+            upstream: j.upstream,
           }
-        } catch {
-          return null
-        }
+        } catch { return null }
       },
+    },
+    config: async (config) => {
+      config.provider ||= {}
+      config.provider[PROVIDER_ID] = {
+        npm: "@ai-sdk/openai-compatible",
+        name: PROVIDER_NAME,
+        api: currentBaseUrl(port),
+        models: Object.entries(MODELS).map(([id, m]) => ({
+          id,
+          name: m.name || id,
+          ...(m.limit ? { limit: m.limit } : {}),
+        })),
+      }
+      return config
+    },
+    provider: {
+      id: PROVIDER_ID,
+      async models() { return RUNTIME_MODELS },
     },
   }
+}
+
+export const RUNTIME_MODELS = Object.entries(MODELS).map(([id, m]) => ({
+  id,
+  name: m.name || id,
+  ...(m.limit ? { limit: m.limit } : {}),
+}))
+
+export async function stopLocalService() {
+  const svc = localServiceRef
+  localServerPromise = null
+  localServiceRef = null
+  return svc?.close?.()
 }
 
 export default ChatGptWebGatewayPlugin

@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ChatGPT 网页反代 · 控制台</title>
+<link rel="stylesheet" href="/ui/style.css">
+</head>
+<body>
+<div class="shell">
+  <header class="topbar">
+    <div class="brand">
+      <img class="brand-icon" src="/icon.svg" alt="">
+      <div class="brand-text">
+        <h1>ChatGPT 网页反代</h1>
+        <p id="endpoint">本地 OpenAI 兼容网关 · 127.0.0.1:14327/v1</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span class="pill" id="serviceBadge"><i class="dot"></i>连接中</span>
+      <button class="ghost" id="themeBtn" title="切换深浅色">跟随主题</button>
+      <button class="ghost" id="refreshBtn" title="刷新状态">刷新</button>
+    </div>
+  </header>
+
+  <main class="main">
+    <div class="grid">
+      <section class="card">
+        <div class="card-head">
+          <h2>导入登录凭证</h2>
+          <span class="tag">JSON 文件</span>
+        </div>
+        <label class="drop" id="drop" for="fileInput">
+          <input type="file" id="fileInput" accept=".json,application/json">
+          <div class="drop-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0-4 4m4-4 4 4"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+          </div>
+          <div class="drop-title" id="dropTitle">点击选择或拖入 JSON 凭证文件</div>
+          <div class="drop-hint" id="dropHint">支持 access_token / tokens.access_token / 整包会话 JSON</div>
+          <div class="file-chip" id="fileChip" hidden></div>
+        </label>
+        <div class="field">
+          <label for="noteInput">备注 <span class="opt">可选</span></label>
+          <input id="noteInput" type="text" maxlength="64" placeholder="例如：主账号 / 工作号">
+        </div>
+        <button class="btn primary" id="importBtn">导入凭证</button>
+        <p class="footnote">凭证仅保存在本机配置中，不会上传到任何第三方。</p>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>已导入凭证</h2>
+          <span class="count" id="accountCount">0</span>
+        </div>
+        <div class="list" id="accountList">
+          <div class="empty">还没有凭证，请从左侧选择 JSON 文件导入</div>
+        </div>
+      </section>
+    </div>
+
+    <div class="grid lower">
+      <section class="card">
+        <div class="card-head">
+          <h2>设置</h2>
+          <span class="tag">仅两项</span>
+        </div>
+        <div class="field">
+          <label for="apiKeyInput">API Key <button type="button" class="inline-clear" id="clearKey" hidden>清除</button></label>
+          <input id="apiKeyInput" type="text" placeholder="留空 = 本机免密（仅 127.0.0.1 可访问）">
+        </div>
+        <div class="field">
+          <label for="upstreamInput">API 上游传输地址</label>
+          <input id="upstreamInput" type="url" placeholder="https://chatgpt.com">
+        </div>
+        <button class="btn secondary" id="saveSettings">保存设置</button>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>网关状态</h2>
+          <span class="tag" id="magpieTag">未连接 Magpie</span>
+        </div>
+        <div class="metrics" id="metrics"></div>
+        <div class="usage" id="usageBox"></div>
+      </section>
+    </div>
+  </main>
+</div>
+<div class="toast-wrap" id="toast"></div>
+<script src="/ui/app.js"></script>
+</body>
+</html>

@@ -9,6 +9,7 @@
 //
 // 命令行直接起：node server.mjs
 
+import fs from "node:fs"
 import http from "node:http"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -18,6 +19,7 @@ import {
   ChatGPTWebClient,
   HttpError,
   normalizeCredentials,
+  normalizeHost,
   parseCredential,
   sseEvents,
   makeOpenAIUsage,
@@ -25,7 +27,89 @@ import {
 import { StateStore, defaultStatePath, maskSecret } from "./lib/store.mjs"
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
-export const VERSION = "0.1.0"
+const UI_DIR = path.join(HERE, "ui")
+export const VERSION = "0.2.0"
+
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".woff2": "font/woff2",
+}
+
+// 服务提供的完整控制台（同源，不受 Magpie 沙盒 CSP 限制）
+function serveUi(res, rel) {
+  const clean = String(rel || "index.html").replace(/^\/+/, "")
+  const file = path.resolve(UI_DIR, clean === "" ? "index.html" : clean)
+  if (!file.startsWith(UI_DIR + path.sep) && file !== path.join(UI_DIR, "index.html")) {
+    return sendJson(res, 403, { error: { message: "Forbidden" } })
+  }
+  try {
+    const body = fs.readFileSync(file)
+    res.writeHead(200, { "content-type": MIME[path.extname(file).toLowerCase()] || "application/octet-stream", "cache-control": "no-store" })
+    res.end(body)
+  } catch {
+    res.writeHead(404, { "content-type": "text/plain; charset=utf-8" })
+    res.end("Not found")
+  }
+}
+
+function healthSvg() {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1" viewBox="0 0 1 1"><rect width="1" height="1" fill="#10a37f"/></svg>`
+}
+
+// 凭证有效期的粗略估算：优先 JWT exp，其次邮件账号默认今天 24 小时
+function credentialExpires(cred) {
+  const exp = Number(cred?.expires || 0)
+  if (exp > 0) return exp < 1e12 ? exp * 1000 : exp
+  return Date.now() + 24 * 3600 * 1000
+}
+
+function buildUsageSummary(state, client) {
+  const valid = normalizeCredentials(state.accounts)
+  const byToken = new Map()
+  for (const c of valid) byToken.set(c.accessToken.slice(0, 32), c)
+  const rows = [...byToken.entries()].map(([key, c]) => {
+    const rec = state.usage?.[key] || {}
+    return {
+      label: c.label,
+      email: c.email || "",
+      accountId: c.accountId || "",
+      lastUsed: rec.lastUsed || 0,
+      calls: rec.calls || 0,
+      errors: rec.errors || 0,
+      expires: credentialExpires(c),
+      active: !!(client && client.credentials.some((x) => x.accessToken === c.accessToken)),
+    }
+  })
+  const st = state.stats || {}
+  return {
+    version: VERSION,
+    port: state.port,
+    host: state.host,
+    upstream: state.upstream || "https://chatgpt.com",
+    ready: valid.length > 0,
+    accounts: rows,
+    stats: {
+      calls: st.calls || 0,
+      errors: st.errors || 0,
+      inputChars: st.inputChars || 0,
+      outputChars: st.outputChars || 0,
+      updatedAt: st.updatedAt || 0,
+    },
+    summary: {
+      lines: [
+        `账号 ${valid.length} 个 · 调用 ${st.calls || 0} 次 · 错误 ${st.errors || 0} 次`,
+        ...rows.slice(0, 5).map((r) => `${r.label}${r.email ? ` (${r.email})` : ""} · 调用 ${r.calls} 次`),
+      ],
+    },
+  }
+}
 
 const isLoopbackHost = (h) => h === "127.0.0.1" || h === "localhost" || h === "::1"
 
@@ -74,6 +158,8 @@ export function createGateway({ host = DEFAULT_HOST, statePath } = {}) {
     const s = state()
     client.credentials = normalizeCredentials(s.accounts || [])
     client.proxy = s.proxy || ""
+    client.host = normalizeHost(s.upstream || client.host)
+    client.backend = `${client.host}/backend-api`
     if (s.userAgent) client.userAgent = s.userAgent
     client.loadState()
     // 状态文件里存了 dpl/脚本缓存；凭证以 store.accounts 为准
@@ -118,7 +204,36 @@ export function createGateway({ host = DEFAULT_HOST, statePath } = {}) {
           models: Object.keys(MODELS),
           accounts: { total: creds.length, usable: usable.length, configured: Boolean(s.apiKey) },
           stats: s.stats,
+          ui: "/",
+          icon: "/icon.svg",
+          version: VERSION,
+          service: { port: s.port, host: s.host },
+          theme: "auto",
         }, cors)
+        return
+      }
+
+      // ---------- 完整控制台（同源，不受沙盒 CSP 限制） ----------
+      if (p === "/health.svg" && req.method === "GET") {
+        res.writeHead(200, { "content-type": "image/svg+xml", "cache-control": "no-store" })
+        res.end(healthSvg())
+        return
+      }
+      if (p === "/" && req.method === "GET") {
+        serveUi(res, "index.html")
+        return
+      }
+      if (p.startsWith("/ui/") && req.method === "GET") {
+        serveUi(res, p.slice(4))
+        return
+      }
+      if (p === "/icon.svg" && req.method === "GET") {
+        try {
+          res.writeHead(200, { "content-type": "image/svg+xml", "cache-control": "no-store" })
+          res.end(fs.readFileSync(path.join(HERE, "page", "icon.svg")))
+        } catch {
+          res.writeHead(404); res.end()
+        }
         return
       }
 
@@ -184,22 +299,41 @@ export function createGateway({ host = DEFAULT_HOST, statePath } = {}) {
       const why = creds.find((x) => x.error)?.error || "还没有配置账号"
       throw new HttpError(401, `没有可用的 ChatGPT 凭证：${why}`)
     }
+    const recordUse = (cred, ok) => {
+      const cur = state()
+      const key = cred.accessToken.slice(0, 32)
+      const prev = cur.usage?.[key] || {}
+      store.update({
+        stats: {
+          calls: (cur.stats.calls || 0) + (ok ? 1 : 0),
+          errors: (cur.stats.errors || 0) + (ok ? 0 : 1),
+          inputChars: (cur.stats.inputChars || 0) + (ok ? promptChars : 0),
+          outputChars: (cur.stats.outputChars || 0) + (ok ? text.length : 0),
+        },
+        usage: {
+          ...(cur.usage || {}),
+          [key]: { lastUsed: Date.now(), calls: (prev.calls || 0) + (ok ? 1 : 0), errors: (prev.errors || 0) + (ok ? 0 : 1) },
+        },
+      })
+    }
+    let promptChars = 0
+    let text = ""
     let lastErr = null
     for (let attempt = 0; attempt < usable.length; attempt++) {
       const cred = usable[(s.stats.calls + attempt) % usable.length]
       try {
         const { res: upstream } = await c.sendConversation(cred, model, messages, {})
-        const promptChars = messages.reduce((n, m) => n + String(typeof m.content === "string" ? m.content : JSON.stringify(m.content || "")).length, 0)
+        promptChars = messages.reduce((n, m) => n + String(typeof m.content === "string" ? m.content : JSON.stringify(m.content || "")).length, 0)
         const id = "chatcmpl-" + crypto.randomBytes(12).toString("hex")
         const created = Math.floor(Date.now() / 1000)
         if (!stream) {
-          let text = ""
+          text = ""
           for await (const ev of sseEvents(upstream)) {
             if (ev.type === "text") text += ev.text
             if (ev.type === "done") break
           }
           const usage = makeOpenAIUsage(promptChars, text.length)
-          store.update({ stats: { calls: s.stats.calls + 1, inputChars: s.stats.inputChars + promptChars, outputChars: s.stats.outputChars + text.length } })
+          recordUse(cred, true)
           sendJson(res, 200, {
             id, object: "chat.completion", created, model,
             choices: [{ index: 0, message: { role: "assistant", content: text }, finish_reason: "stop" }],
@@ -220,7 +354,7 @@ export function createGateway({ host = DEFAULT_HOST, statePath } = {}) {
           choices: [{ index: 0, delta, finish_reason: null }],
         })}\n\n`
         res.write(chunk({ role: "assistant", content: "" }))
-        let text = ""
+        text = ""
         for await (const ev of sseEvents(upstream)) {
           if (ev.type === "text") { text += ev.text; res.write(chunk({ content: ev.text })) }
           if (ev.type === "done") break
@@ -232,7 +366,7 @@ export function createGateway({ host = DEFAULT_HOST, statePath } = {}) {
         })}\n\n`)
         res.write("data: [DONE]\n\n")
         res.end()
-        store.update({ stats: { calls: s.stats.calls + 1, inputChars: s.stats.inputChars + promptChars, outputChars: s.stats.outputChars + text.length } })
+        recordUse(cred, true)
         return
       } catch (e) {
         lastErr = e
@@ -241,7 +375,7 @@ export function createGateway({ host = DEFAULT_HOST, statePath } = {}) {
         break
       }
     }
-    store.update({ stats: { errors: s.stats.errors + 1 } })
+    store.update({ stats: { errors: (state().stats.errors || 0) + 1 } })
     throw lastErr || new HttpError(500, "请求失败")
   }
 
@@ -255,35 +389,43 @@ export function createGateway({ host = DEFAULT_HOST, statePath } = {}) {
     if (p === "/admin/state" && req.method === "GET") {
       sendJson(res, 200, {
         ok: true,
+        version: VERSION,
+        plugin: PROVIDER_ID,
         enabled: s.enabled,
         port: s.port,
         host: s.host,
         proxy: s.proxy,
         userAgent: s.userAgent,
+        upstream: s.upstream || "https://chatgpt.com",
         apiKey: maskSecret(s.apiKey),
+        apiKeySet: Boolean(s.apiKey),
         accounts: (s.accounts || []).map((a) => {
-          const c = parseCredential(a.value, a.label)
-          return { label: a.label, email: c.email || a.email || "", accountId: c.accountId || a.accountId || "", expires: c.expires || 0, masked: maskSecret(a.value), valid: true }
+          let c
+          try { c = parseCredential(a.value, a.label) } catch { c = {} }
+          return { label: a.label, email: c.email || a.email || "", accountId: c.accountId || a.accountId || "", expires: c.expires || 0, masked: maskSecret(a.value), valid: Boolean(c.accessToken) }
         }),
         stats: s.stats,
       }, cors)
       return
     }
 
-    if (p === "/admin/accounts" && req.method === "POST") {
+    if (p === "/admin/accounts" && (req.method === "POST" || req.method === "PUT")) {
       const s0 = state()
       const accounts = [...(s0.accounts || [])]
-      const value = String(patch.value || "").trim()
-      if (!value) throw new HttpError(400, "value 不能为空（access_token 或整包 JSON）")
+      const value = String(patch.value ?? patch.content ?? "").trim()
+      if (!value) throw new HttpError(400, "请选择包含登录凭证的 JSON 文件")
       let cred
       try { cred = parseCredential(value, patch.label || "新账号") } catch (e) { throw new HttpError(400, e.message) }
+      if (accounts.some((a) => { try { return parseCredential(a.value, "").accessToken === cred.accessToken } catch { return false } })) {
+        throw new HttpError(409, "这个凭证已导入过，无需重复添加")
+      }
+      const label = String(patch.label || cred.email || "账号 " + (accounts.length + 1)).slice(0, 64)
       accounts.push({
-        label: String(patch.label || cred.email || "账号 " + (accounts.length + 1)).slice(0, 64),
-        value, accountId: cred.accountId || "", email: cred.email || "",
+        label, value, accountId: cred.accountId || "", email: cred.email || "",
       })
       store.update({ accounts })
       client.credentials = normalizeCredentials(accounts)
-      sendJson(res, 200, { ok: true, accounts: accounts.length, cred: { label: cred.label, email: cred.email, accountId: cred.accountId } }, cors)
+      sendJson(res, 200, { ok: true, accounts: accounts.length, cred: { label, email: cred.email, accountId: cred.accountId } }, cors)
       return
     }
 
@@ -301,11 +443,27 @@ export function createGateway({ host = DEFAULT_HOST, statePath } = {}) {
 
     if (p === "/admin/settings" && req.method === "POST") {
       const patch2 = {}
-      for (const k of ["proxy", "apiKey", "userAgent"]) if (patch[k] !== undefined) patch2[k] = String(patch[k] || "")
+      for (const k of ["apiKey", "upstream", "proxy", "userAgent"]) {
+        if (patch[k] !== undefined) patch2[k] = String(patch[k] || "").trim()
+      }
+      if (patch2.upstream && !/^https?:\/\//i.test(patch2.upstream)) {
+        throw new HttpError(400, "API 上游地址需以 http:// 或 https:// 开头")
+      }
       if (patch.port !== undefined && Number.isInteger(Number(patch.port))) patch2.port = Number(patch.port)
       store.update(patch2)
-      if (patch2.proxy !== undefined) client.proxy = patch2.proxy
-      sendJson(res, 200, { ok: true }, cors)
+      syncClient()
+      const s2 = state()
+      sendJson(res, 200, {
+        ok: true,
+        upstream: s2.upstream,
+        apiKey: maskSecret(s2.apiKey),
+        apiKeySet: Boolean(s2.apiKey),
+      }, cors)
+      return
+    }
+
+    if (p === "/admin/usage" && req.method === "GET") {
+      sendJson(res, 200, buildUsageSummary(state(), client), cors)
       return
     }
 
@@ -371,9 +529,11 @@ export async function startServer(opts = {}) {
     let gw = null
     try {
       gw = createGateway({ host, statePath })
-      const cfgPort = Number(gw.store.get().port) || wantPort
+      const explicitPort = Number.isInteger(port) && port > 0 && port < 65536
+      const cfgPort = explicitPort ? wantPort : (Number(gw.store.get().port) || DEFAULT_PORT)
       await listen(gw.server, i === 0 ? cfgPort : cfgPort + i, host)
       const actual = gw.server.address()?.port
+      if (actual && actual !== gw.store.get().port) gw.store.update({ port: actual })
       const close = () => new Promise((resolve) => { try { gw.server.close(() => resolve()) } catch { resolve() } })
       return Object.assign(gw, { port: actual, host, url: `http://${host}:${actual}/v1`, close })
     } catch (e) {

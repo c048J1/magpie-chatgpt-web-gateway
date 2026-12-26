@@ -1,117 +1,54 @@
 # ChatGPT 网页反代（Magpie 喜鹊插件）
 
-> 插件包名 `magpie-chatgpt-web-gateway`，provider id `chatgpt-web-gateway`，本地网关 `http://127.0.0.1:14327/v1`。
+> 仓库 `https://github.com/c048J1/magpie-chatgpt-web-gateway` · provider id `chatgpt-web-gateway` · 本地网关 `http://127.0.0.1:14327/v1`
 
-把 **ChatGPT 网页版（chatgpt.com）的登录凭证** 反代为本地 **OpenAI 兼容网关**：
+把 **ChatGPT 网页版登录凭证 JSON** 反代为本地 **OpenAI 兼容网关**，供 Magpie（喜鹊）直接调用：
 
 - `GET  http://127.0.0.1:14327/v1/models`
-- `POST http://127.0.0.1:14327/v1/chat/completions`（支持流式 SSE 与非流式）
-- 管理接口：`/health`、`/admin/state`、`/admin/accounts`、`/admin/settings`、`/admin/test`、`/admin/usage`
+- `POST http://127.0.0.1:14327/v1/chat/completions`（流式 SSE + 非流式）
+- 控制台：`http://127.0.0.1:14327/`（跟随 Magpie 深浅色主题）
+- 管理接口：`/health`、`/health.svg`、`/admin/state`、`/admin/accounts`、`/admin/settings`、`/admin/usage`、`/admin/test`
 
-网关跑在本机回环地址，凭证只保存在本机状态文件里，不经过任何第三方服务器。
+网关只监听本机回环地址，凭证只落盘在本机 `~/.config/magpie/chatgpt-web-gateway-state.json`，不经过任何第三方服务器。
 
-## 安装到 Magpie
-
-Magpie 的 `plugin add` 在本地插件上会走 bun，把包登记到 `data/plugins/node_modules/` 与 `data/plugins/package.json`。
-如果命令行能写 data 目录，最省事的是：
+## 安装与更新
 
 ```bash
-cd "<Magpie>/"                       # 例如 F:\magpie-portable聚合后端便携版\magpie-portable
-./magpie.exe plugin add "F:/dsh会话/搜索/magpie-chatgpt-web-gateway"
+cd "<Magpie 安装目录>"                      # 例如 F:\magpie-portable聚合后端便携版\magpie-portable
+./magpie.exe plugin add https://github.com/c048J1/magpie-chatgpt-web-gateway
+./magpie.exe plugin update magpie-chatgpt-web-gateway
 ```
 
-如果 data 目录被占用/拒绝写（例如本会话的沙箱限制），就手工装：
+在 Magpie 的插件页打开「ChatGPT 网页反代」，即可进入控制台，**选择本地 JSON 凭证文件**导入，可填写备注。
 
-1. 复制目录到 `data/plugins/node_modules/magpie-chatgpt-web-gateway`：
+## 控制台
 
-   ```powershell
-   Copy-Item -Recurse -Force "F:\dsh会话\搜索\magpie-chatgpt-web-gateway" `
-     "F:\magpie-portable聚合后端便携版\magpie-portable\data\plugins\node_modules\magpie-chatgpt-web-gateway"
-   ```
+- **导入登录凭证**：点击或拖入 JSON 文件，支持 `access_token`、`tokens.access_token`、整包会话 JSON 等格式，可加备注，重复凭证自动去重。
+- **已导入凭证**：查看邮箱 / 账号 ID，单个移除；多账号自动轮询并在 401/403 时切换。
+- **设置（仅两项）**：
+  - `API Key`：留空即本机免密（仅 127.0.0.1 可访问）；填写后需在 Magpie 模型提供者的 API Key 中填同一值。
+  - `API 上游传输地址`：默认 `https://chatgpt.com`，可指向自定义 ChatGPT 兼容上游。
+- **网关状态**：凭证数、累计调用、错误次数、上游地址，以及与 Magpie 用量/提供者的联动信息。
 
-2. 在 `data/plugins/package.json` 的 `dependencies` 里加一行：
+控制台主题跟随 Magpie（深色/浅色/自动），也可点右上角「跟随主题」手动切换。
 
-   ```json
-   "magpie-chatgpt-web-gateway": "file:./node_modules/magpie-chatgpt-web-gateway"
-   ```
+## 插件契约
 
-3. 在 `data/plugins.json` 的 `plugins` 数组末尾追加：
+`package.json` 的 `magpie` 段声明：
 
-   ```json
-   { "spec": "magpie-chatgpt-web-gateway", "autoUpdate": "off" }
-   ```
+- `page`：`page/index.html` 沙盒启动器 + `page/service`（14327、选项 `port`）+ `keepAlive`
+- `panels`：`panel/index.html`（provider 槽状态卡）
+- `actions`：`open-console`、`import-json`
+- `permissions`：`providers:list`、`usage:summary`
 
-   （spec 用包名本身，不要带 `@latest`——npm 上没有这个包。）
+沙盒启动器读取 Magpie 主题/端口后跳转到本地服务的完整控制台（同源，避免沙盒 CSP 拦截 fetch）。
 
-4. 重启 Magpie，在插件页里启用「ChatGPT 网页反代」，打开插件页粘贴凭证即可。
-
-验证：
+## 命令行直接运行
 
 ```bash
-./magpie.exe plugin list --json          # 应看到 magpie-chatgpt-web-gateway
-curl http://127.0.0.1:14327/health
-curl http://127.0.0.1:14327/v1/models
+node server.mjs
 ```
 
+## 许可
 
-## 配置
-
-插件页（`page/index.html`）提供：
-
-1. **添加凭证**：粘贴 `access_token` 或整包登录 JSON（含 `access_token`、`session` 等字段），备注可选。
-2. **测试账号**：向第一个账号发一条 `ping`，返回上游回显。
-3. **网关设置**：上游代理（`http://` / `socks5://`，直连留空）、访问密钥（可选，保护本地 `/v1` 接口）。
-4. **用量统计**：调用数、输入/输出字符、错误数（进程内累计）。
-
-### 不通过插件页，直接改状态文件
-
-状态文件默认在 `$MAGPIE_CONFIG_DIR/chatgpt-web-gateway-state.json`（即 `~/.config/magpie/chatgpt-web-gateway-state.json`，可用环境变量 `CHATGPT_WEB_STATE_PATH` 覆盖）：
-
-```json
-{
-  "enabled": true,
-  "port": 14327,
-  "host": "127.0.0.1",
-  "proxy": "",
-  "apiKey": "",
-  "userAgent": "",
-  "accounts": [{ "label": "主号", "value": "{\"access_token\":\"...\"}", "accountId": "", "email": "" }],
-  "stats": { "calls": 0, "inputChars": 0, "outputChars": 0, "errors": 0 }
-}
-```
-
-## 直接启动（开发/调试）
-
-```bash
-node server.mjs                        # 起网关，默认 127.0.0.1:14327
-npm test                               # 冒烟测试（临时状态文件）
-```
-
-调用示例：
-
-```bash
-curl http://127.0.0.1:14327/v1/models
-curl -X POST http://127.0.0.1:14327/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  -d '{"model":"gpt-4o","messages":[{"role":"user","content":"你好"}],"stream":false}'
-```
-
-## 模型
-
-`gpt-4o`、`gpt-4o-mini`、`gpt-4`、`o1`、`o3`、`o3-mini`、`o3-mini-high`、`o1-mini`、`gpt-5`
-（列表定义在 `lib/constants.mjs` 的 `MODELS`）。
-
-## 工作原理
-
-1. 插件 `index.mjs` 启动时调用 `server.mjs` 的 `startServer()`，在 `127.0.0.1:14327` 起 HTTP 服务。
-2. `/v1/chat/completions` 把 OpenAI 格式的 `messages` 发给 `chatgpt.com/backend-api/conversation`
-   （带 `Authorization: Bearer <access_token>` 和浏览器指纹头），解析其 SSE 流。
-3. 把上游 SSE 的文本增量重新包装成 OpenAI 的 `chat.completion.chunk`，非流式则聚合为一条
-   `chat.completion` 返回。
-4. 账号轮询/失败切换：一个账号 401/403 时自动换下一个可用账号重试。
-
-## 免责声明
-
-- 本项目使用 ChatGPT 网页版接口，**非官方接口**，随时可能被 OpenAI 调整或封禁，请自行承担账号风险。
-- 请遵守 OpenAI 的服务条款；不要用于滥用、批量刷量或分享账号凭证。
-- 凭证保存在本机，请勿把状态文件随意外传；如需把网关暴露到公网，请务必设置 `apiKey`。
+MIT
