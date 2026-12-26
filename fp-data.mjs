@@ -1,1 +1,1 @@
-// placeholder// fp-data.mjs — FILE_PLACEHOLDER
+// fp-data.mjs — 指纹与反检测数据（占位：待替换为完整文件）
