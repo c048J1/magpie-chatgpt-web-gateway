@@ -1,0 +1,15 @@
+{
+  "name": "magpie-chatgpt-web-gateway",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "index.mjs",
+  "description": "喜鹊 Local 网关插件：使用 ChatGPT Web JSON 登录凭证提供反向代理（/v1/responses 转发 ChatGPT Web 的 /backend-api/codex/responses）",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node test/smoke.test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
