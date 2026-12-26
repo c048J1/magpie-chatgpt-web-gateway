@@ -74,7 +74,7 @@ assert.ok(usage.body.summary.lines.length >= 1)
 
 // 4. 插件契约
 const plugin = await ChatGptWebGatewayPlugin({}, { port })
-assert.equal(plugin.auth.provider.id, "chatgpt-web-gateway")
+assert.equal(plugin.auth.provider, "chatgpt-web-gateway")
 assert.ok(plugin.auth.usage)
 const cfg = await plugin.config({})
 assert.ok(cfg.provider["chatgpt-web-gateway"].api.includes("/v1"))
